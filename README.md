@@ -4,6 +4,18 @@ macOS installer for **[Kilo Code KB Patch](https://marketplace.visualstudio.com/
 
 Sideloads the extension when VSCodium cannot use the Microsoft Marketplace UI (Open VSX only).
 
+## Top features (what KB Patch gives you)
+
+Upstream extension — [zeyutang.kilo-code-kb-patch](https://marketplace.visualstudio.com/items?itemName=zeyutang.kilo-code-kb-patch). This installer enables the attach-button setting by default.
+
+| Feature | What you get |
+|---------|----------------|
+| **Chat keyboard** | `Enter` = new line · `Cmd+Enter` = send (native Kilo often sends on bare Enter) |
+| **Smarter Escape** | Bare `Escape` aborts only when the chat box is empty; `Shift+Escape` always aborts |
+| **Permission prompts** | Keys no longer hijack while you type: bare Enter/Space/Escape go to the chat when it has content; `Cmd+Enter` still approves |
+| **`addAttachFileButton`** | Adds a **`+` attach-file button** on the Kilo chat toolbar (opens the file picker without `@` → Browse files…). Setting: `"kiloCodeKbPatch.addAttachFileButton": true` — **this installer turns it on by default** |
+| **Optional: rename Open in Tab** | `"kiloCodeKbPatch.renameOpenInTab": true` groups the icon with other AI “Open” actions (off by default) |
+
 ## Who this is for
 
 | You use… | Do you need this repo? |
@@ -24,13 +36,6 @@ Related discussion: [Kilo-Org/kilocode#8641](https://github.com/Kilo-Org/kilocod
    Could not find kilocode.kilo-code-* in ~/.vscode/extensions/
    ```
    This installer rewrites path discovery after install so that works on VSCodium.
-
-## What the extension does
-
-(Not maintained here — upstream: [zeyutang / kilo-code-kb-patch](https://marketplace.visualstudio.com/items?itemName=zeyutang.kilo-code-kb-patch).)
-
-- Keyboard patch for Kilo Code (`Enter` = newline, `Cmd+Enter` = send, smarter permission keys)
-- Optional **attach-file (`+`) button** on the chat toolbar (`kiloCodeKbPatch.addAttachFileButton`)
 
 ## Requirements (VSCodium)
 
