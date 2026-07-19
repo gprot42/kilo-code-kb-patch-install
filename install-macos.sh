@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # Install Kilo Code KB Patch on macOS for VSCodium / VS Code / Cursor.
-# The extension lives on the Microsoft Marketplace (not Open VSX), so VSCodium
-# needs a VSIX sideload -- this script does that with safety checks.
+#
+# Why: the extension is on the Microsoft Marketplace only (not Open VSX), so
+# VSCodium needs a VSIX sideload. This script downloads, validates, and installs
+# it, then applies a small post-install fix so "Apply Patches" finds Kilo Code
+# outside ~/.vscode/extensions (VSCodium: ~/.vscode-oss/extensions).
+#
+# Defaults:
+#   - editor: auto-detect (codium, then code, then cursor)
+#   - kiloCodeKbPatch.addAttachFileButton=true written to user settings
 #
 # Usage:
 #   ./install-macos.sh
@@ -17,11 +24,11 @@ EXT_NAME="kilo-code-kb-patch"
 FULL_ID="${PUBLISHER}.${EXT_NAME}"
 MARKETPLACE_ITEM="https://marketplace.visualstudio.com/items?itemName=${FULL_ID}"
 
-# Defaults (codium first + attach button on — what most users of this installer want)
-EDITOR=""                 # empty = auto-detect, prefers codium | code | cursor
+# Defaults
+EDITOR=""                 # empty => auto-detect (codium | code | cursor)
 EDITOR_BIN=""
-VERSION=""                # empty = resolve latest from Marketplace API
-ENABLE_ATTACH=1
+VERSION=""                # empty => latest from Marketplace API
+ENABLE_ATTACH=1           # 1 => set kiloCodeKbPatch.addAttachFileButton=true
 DRY_RUN=0
 SKIP_KILO_CHECK=0
 WORKDIR=""
@@ -49,25 +56,26 @@ USAGE:
 
 OPTIONS:
   --editor <name>         Target CLI: codium | code | cursor
-                          (default: auto-detect, prefers codium)
-  --version <x.y.z>       Pin extension version (default: latest)
+                          (default: auto-detect; prefers codium)
+  --version <x.y.z>       Pin Marketplace version (default: latest)
   --enable-attach-button  Write kiloCodeKbPatch.addAttachFileButton=true
                           into the editor user settings.json (default: on)
   --no-enable-attach-button
-                          Do not change settings.json for the attach button
+                          Do not change the attach-button setting
   --skip-kilo-check       Do not require Kilo Code to already be installed
   --dry-run               Resolve + download only; do not install
   -h, --help              Show this help
 
 EXAMPLES:
-  ./install-macos.sh
+  ./install-macos.sh                              # codium preferred, attach on
   ./install-macos.sh --editor code
   ./install-macos.sh --no-enable-attach-button
   ./install-macos.sh --version 1.7.1 --dry-run
 
-AFTER INSTALL:
-  1. Command Palette -> "Kilo Code KB Patch: Apply Patches"
-  2. Command Palette -> "Developer: Reload Window"
+AFTER INSTALL (in the target editor):
+  1. Command Palette -> "Developer: Reload Window"   (load post-install fix)
+  2. Command Palette -> "Kilo Code KB Patch: Apply Patches"
+  3. Command Palette -> "Developer: Reload Window"   (load patched Kilo Code)
 
   After any Kilo Code update, re-run Apply Patches (or re-run this script).
 EOF
@@ -100,7 +108,7 @@ while [[ $# -gt 0 ]]; do
       usage; exit 0
       ;;
     --no-apply)
-      # Accepted for compatibility with older docs; Apply Patches is manual.
+      # Accepted for older docs / one-liners; Apply Patches remains a manual step.
       shift
       ;;
     *)
@@ -301,7 +309,7 @@ print(f"{pub}.{name}@{ver}")
   ok "Downloaded valid VSIX: ${pkg_id} (${size} bytes)"
 }
 
-# Map editor CLI -> default user extensions directory (macOS).
+# macOS user extensions root for the selected editor CLI.
 editor_extensions_dir() {
   case "${EDITOR}" in
     codium) echo "${HOME}/.vscode-oss/extensions" ;;
@@ -311,37 +319,44 @@ editor_extensions_dir() {
   esac
 }
 
-# Upstream hardcodes ~/.vscode/extensions (VS Code only). On VSCodium/Cursor the
-# Kilo Code folder lives elsewhere, so "Apply Patches" fails with:
-#   Could not find kilocode.kilo-code-* in ~/.vscode/extensions/
-# Rewrite discovery to use vscode.extensions.getExtension + multi-dir scan.
+# Post-install fix for upstream KB Patch.
+#
+# Upstream hardcodes ~/.vscode/extensions, so on VSCodium/Cursor "Apply Patches"
+# fails with: Could not find kilocode.kilo-code-* in ~/.vscode/extensions/
+#
+# After install we rewrite out/extension.js so discovery uses:
+#   1) vscode.extensions.getExtension("kilocode.kilo-code")  (host API)
+#   2) scan of sibling dir + ~/.vscode-oss|/.vscode|/.cursor/extensions
+#
+# Re-run this installer (or re-apply this step) after every KB Patch update;
+# Marketplace reinstalls overwrite extension.js.
 patch_kb_extension_ext_dir() {
   if [[ "${DRY_RUN}" -eq 1 ]]; then
-    warn "Dry-run: would patch KB Patch Kilo path discovery for multi-editor support"
+    warn "Dry-run: would patch KB Patch Kilo path discovery (API + multi-dir)"
     return 0
   fi
 
   local ext_root installed js
   ext_root="$(editor_extensions_dir)"
   [[ -d "${ext_root}" ]] || {
-    warn "Extensions dir not found (${ext_root}); skip EXT_DIR patch"
+    warn "Extensions dir not found (${ext_root}); skip path-discovery patch"
     return 0
   }
 
-  # Prefer highest version folder matching publisher.name-version
+  # Highest installed folder matching publisher.name-<version>
   installed="$(
     ls -1d "${ext_root}/${FULL_ID}-"* 2>/dev/null \
       | sort -V \
       | tail -1
   )"
   if [[ -z "${installed}" || ! -d "${installed}" ]]; then
-    warn "Could not locate installed ${FULL_ID} under ${ext_root}; skip EXT_DIR patch"
+    warn "Could not locate installed ${FULL_ID} under ${ext_root}; skip path-discovery patch"
     return 0
   fi
 
   js="${installed}/out/extension.js"
   [[ -f "${js}" ]] || {
-    warn "Missing ${js}; skip EXT_DIR patch"
+    warn "Missing ${js}; skip path-discovery patch"
     return 0
   }
 
@@ -350,7 +365,7 @@ patch_kb_extension_ext_dir() {
     return 0
   fi
 
-  info "Patching KB Patch to find Kilo Code via API + VSCodium/Cursor/VS Code dirs..."
+  info "Patching KB Patch path discovery (API + VSCodium/Cursor/VS Code dirs)..."
   if ! python3 - "${js}" <<'PY'
 import re
 import sys
@@ -359,9 +374,10 @@ from pathlib import Path
 p = Path(sys.argv[1])
 text = p.read_text(encoding="utf-8")
 
-NEW_RESOLVER = r'''// Resolve Kilo Code on disk. Prefer the live VS Code API (works for VSCodium/
-// Cursor/VS Code and custom --extensions-dir). Fall back to scanning common
-// user extensions directories.
+# Injected into out/extension.js: host API first, then filesystem scan.
+NEW_RESOLVER = r'''// kilo-code-kb-patch-install: multi-editor Kilo path discovery
+// Prefer vscode.extensions.getExtension (works for VSCodium/Cursor/VS Code and
+// custom --extensions-dir). Fall back to scanning common user extensions dirs.
 function extensionDirCandidates() {
     const home = os.homedir();
     const out = [
@@ -369,7 +385,7 @@ function extensionDirCandidates() {
         path.join(home, ".vscode/extensions"), // VS Code
         path.join(home, ".cursor/extensions"), // Cursor
     ];
-    // Sibling of this extension (covers custom extensions-dir / portable installs)
+    // Sibling of this extension (custom extensions-dir / portable installs)
     try {
         const self = vscode.extensions.getExtension("zeyutang.kilo-code-kb-patch");
         if (self?.extensionPath) {
@@ -395,7 +411,7 @@ function findLatestKiloExtFromDir(extDir) {
     return path.join(extDir, dirs[dirs.length - 1]);
 }
 function resolveKiloExtPath() {
-    // 1) Authoritative: installed extension path from the host
+    // 1) Host API path for installed Kilo Code
     try {
         const ext = vscode.extensions.getExtension("kilocode.kilo-code");
         if (ext?.extensionPath && fs.existsSync(ext.extensionPath))
@@ -412,7 +428,7 @@ function resolveKiloExtPath() {
     }
     return undefined;
 }
-// Kept for any leftover references; prefer resolveKiloExtPath().
+// Leftover symbol for any remaining EXT_DIR references; prefer resolveKiloExtPath().
 const EXT_DIR = path.join(os.homedir(), ".vscode-oss/extensions");
 '''
 
@@ -427,7 +443,7 @@ NEW_ERR = (
     "(API + dirs: ${extensionDirCandidates().join(\", \")})`);"
 )
 
-# 1) Replace EXT_DIR definition (stock or earlier multi-dir helper)
+# Replace stock EXT_DIR (or an older multi-dir helper from a previous install).
 replaced_ext = False
 patterns = [
     r'function resolveKiloExtensionsDir\(\) \{.*?\nconst EXT_DIR = resolveKiloExtensionsDir\(\);',
@@ -444,13 +460,11 @@ if not replaced_ext:
     print("missing-ext-dir", file=sys.stderr)
     sys.exit(1)
 
-# 2) Replace findLatestKiloExt body (filesystem scan -> API helper)
+# Point findLatestKiloExt() at resolveKiloExtPath() (skip FromDir helper if present).
 find_pat = r'function findLatestKiloExt\(\) \{.*?\n\}'
-m = re.search(find_pat, text, flags=re.DOTALL)
-if not m:
+if not re.search(find_pat, text, flags=re.DOTALL):
     print("missing-find-latest", file=sys.stderr)
     sys.exit(1)
-# Prefer the first occurrence that is the real finder (not FromDir)
 for m in re.finditer(find_pat, text, flags=re.DOTALL):
     block = m.group(0)
     if "findLatestKiloExtFromDir" in block:
@@ -460,7 +474,7 @@ for m in re.finditer(find_pat, text, flags=re.DOTALL):
     text = text[: m.start()] + NEW_FIND + text[m.end() :]
     break
 
-# 3) Error message variants
+# Clarify the not-found error (stock + intermediate install-script variants).
 for old_err in (
     'vscode.window.showErrorMessage("Kilo Code KB Patch: Could not find kilocode.kilo-code-* in ~/.vscode/extensions/");',
     "vscode.window.showErrorMessage(`Kilo Code KB Patch: Could not find kilocode.kilo-code-* in ${EXT_DIR}`);",
@@ -473,7 +487,7 @@ p.write_text(text, encoding="utf-8")
 print("ok")
 PY
   then
-    warn "EXT_DIR auto-patch failed; you may need a manual fix (see README)"
+    warn "Path-discovery auto-patch failed; see README troubleshooting"
     return 0
   fi
 
@@ -623,24 +637,27 @@ print_next_steps() {
 
 ${BOLD}${GREEN}Done.${RESET} Next steps in ${EDITOR}:
 
-  1. Command Palette (${BOLD}Cmd+Shift+P${RESET}) -> ${BOLD}Kilo Code KB Patch: Apply Patches${RESET}
-  2. Command Palette -> ${BOLD}Developer: Reload Window${RESET}
+  1. Command Palette (${BOLD}Cmd+Shift+P${RESET}) -> ${BOLD}Developer: Reload Window${RESET}
+     (loads the post-install path-discovery fix)
+  2. Command Palette -> ${BOLD}Kilo Code KB Patch: Apply Patches${RESET}
+  3. Command Palette -> ${BOLD}Developer: Reload Window${RESET}
+     (loads the patched Kilo Code files)
 EOF
   if [[ "${ENABLE_ATTACH}" -eq 1 ]]; then
     cat <<EOF
-  3. Attach-file (+) button setting was enabled by default
+  4. Attach-file (+) setting enabled:
        ${BOLD}"kiloCodeKbPatch.addAttachFileButton": true${RESET}
 EOF
   else
     cat <<EOF
-  3. Optional: set ${BOLD}"kiloCodeKbPatch.addAttachFileButton": true${RESET}
+  4. Optional: set ${BOLD}"kiloCodeKbPatch.addAttachFileButton": true${RESET}
 EOF
   fi
   cat <<EOF
 
 Marketplace: ${MARKETPLACE_ITEM}
 
-After any Kilo Code update, re-run Apply Patches (or re-run this script).
+After any Kilo Code (or KB Patch) update, re-run Apply Patches / this script.
 EOF
 }
 
